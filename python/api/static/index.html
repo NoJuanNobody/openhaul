@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenHaul — Spatio-Temporal Dispatch &amp; Chaos Operations Console</title>
+  <style>
+    :root {
+      --bg-base: #070b11;
+      --bg-surface: #0d1420;
+      --bg-elevated: #121c2c;
+      --bg-hover: #182538;
+      --border: #1e2d44;
+      --border-strong: #2d4263;
+      --text-primary: #e6eef8;
+      --text-secondary: #8fa3bf;
+      --text-muted: #5c718f;
+
+      --fema: #ef4444;
+      --fema-amber: #f59e0b;
+      --medical: #a855f7;
+      --expedited: #06b6d4;
+      --standard: #94a3b8;
+      --online: #10b981;
+      --cold: #38bdf8;
+      --offline: #dc2626;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg-base);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 18px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 0.02em;
+      color: var(--text-primary);
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+      display: grid;
+      place-items: center;
+      color: #041014;
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .pill.ok { border-color: rgba(16, 185, 129, 0.4); color: #6ee7b7; background: rgba(16, 185, 129, 0.1); }
+    .pill.ok .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .pill.warn { border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
+    .pill.warn .dot { background: var(--warn); }
+    .pill.danger { border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; background: rgba(239, 68, 68, 0.12); }
+    .pill.danger .dot { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+
+    /* Controls Bar */
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button:hover { background: var(--bg-hover); border-color: #3f5b87; }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    button.btn-metro.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: var(--online);
+      color: #6ee7b7;
+    }
+
+    button.btn-katrina {
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+    }
+    button.btn-katrina:hover, button.btn-katrina.active {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: var(--fema);
+      color: #fecaca;
+    }
+
+    button.btn-tick {
+      background: rgba(6, 182, 212, 0.15);
+      border-color: rgba(6, 182, 212, 0.55);
+      color: #67e8f9;
+    }
+    button.btn-tick:hover { background: rgba(6, 182, 212, 0.25); }
+
+    button.btn-fema {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fde68a;
+    }
+    button.btn-fema:hover { background: rgba(245, 158, 11, 0.26); }
+
+    /* Main Workspace Grid */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(350px, 430px);
+      gap: 14px;
+      padding: 14px 18px 18px;
+      max-width: 1720px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(18, 28, 44, 0.55);
+    }
+
+    .panel-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-subtitle {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Spatial Map */
+    .map-container {
+      position: relative;
+      flex: 1;
+      min-height: 540px;
+      background: radial-gradient(circle at 50% 45%, #0f1a2b 0%, #070c14 75%);
+      overflow: hidden;
+    }
+
+    #spatialMap {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .map-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(9, 14, 23, 0.96);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      z-index: 20;
+      opacity: 0;
+      transition: opacity 0.1s ease;
+      max-width: 260px;
+    }
+
+    .map-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 9px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-surface);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .swatch.square { border-radius: 2px; }
+    .swatch.diamond { border-radius: 1px; transform: rotate(45deg); }
+    .swatch.ring { background: transparent; border: 2px solid var(--cold); }
+    .swatch.x {
+      background: transparent;
+      color: var(--offline);
+      font-weight: 800;
+      font-family: var(--font-mono);
+      line-height: 9px;
+      width: auto;
+    }
+
+    /* Right Sidebar */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+      padding: 12px 14px;
+    }
+
+    .kpi-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-card.full { grid-column: span 2; }
+
+    .kpi-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .kpi-sub {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .bar-track {
+      height: 5px;
+      background: #0a101b;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 3px;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--ok);
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+
+    /* Waypoint Obfuscator Inspector */
+    .obf-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .obf-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    select {
+      width: 100%;
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: #06b6d4;
+      cursor: pointer;
+    }
+
+    .obf-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+      background: #09101a;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .obf-kv { display: flex; flex-direction: column; gap: 2px; }
+    .obf-k { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
+    .obf-v { color: var(--text-primary); word-break: break-all; }
+
+    /* Matches Feed */
+    .feed-wrap {
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    th {
+      text-align: left;
+      padding: 7px 10px;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-surface);
+      position: sticky;
+      top: 0;
+    }
+
+    td {
+      padding: 6px 10px;
+      border-bottom: 1px solid rgba(30, 45, 68, 0.55);
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    tr.match-row { cursor: pointer; }
+    tr.match-row:hover { background: var(--bg-hover); }
+    tr.match-row.selected { background: rgba(6, 182, 212, 0.14); }
+
+    .tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .tag.fema { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .tag.med { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); }
+    .tag.exp { background: rgba(6, 182, 212, 0.2); color: #67e8f9; border: 1px solid rgba(6, 182, 212, 0.4); }
+    .tag.std { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+    .tag.cold { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); margin-left: 4px; }
+
+    .toast {
+      position: fixed;
+      bottom: 16px;
+      right: 18px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      padding: 8px 13px;
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+      z-index: 40;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-logo">
+        <span class="brand-mark">OH</span>
+        <span>OpenHaul Dispatch Console</span>
+      </div>
+      <span id="ssePill" class="pill"><span class="dot"></span>CONNECTING SSE</span>
+      <span id="rustPill" class="pill"><span class="dot"></span>RUST stmp_match</span>
+      <span id="scenarioPill" class="pill">SCENARIO: —</span>
+    </div>
+    <div class="controls">
+      <button id="btnMetro" class="btn-metro" type="button">Normal Metro</button>
+      <button id="btnKatrina" class="btn-katrina" type="button">FEMA Disaster Surge (40% Dropout)</button>
+      <button id="btnTick" class="btn-tick" type="button">Run 2.0s Dispatch Tick</button>
+      <button id="btnInjectFema" class="btn-fema" type="button">+ Inject FEMA Cold-Chain Request</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Interactive Spatial Map Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">New Orleans Metro Spatio-Temporal Dispatch Graph</div>
+        <div class="panel-subtitle" id="mapStats">29.9511°N, 90.0715°W · Click any match arc to inspect obfuscation</div>
+      </div>
+      <div class="map-container" id="mapContainer">
+        <svg id="spatialMap" viewBox="0 0 920 600" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="map-tooltip" id="mapTooltip"></div>
+      </div>
+      <div class="map-legend">
+        <span class="legend-item"><span class="swatch" style="background:var(--online)"></span>Driver Online</span>
+        <span class="legend-item"><span class="swatch ring"></span>Refrigerated (Cold-Chain)</span>
+        <span class="legend-item"><span class="swatch x">×</span>Dropped / Offline</span>
+        <span class="legend-item"><span class="swatch diamond" style="background:var(--fema)"></span>FEMA Disaster</span>
+        <span class="legend-item"><span class="swatch square" style="background:var(--medical)"></span>Medical Critical</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--expedited)"></span>Expedited</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--standard)"></span>Standard</span>
+      </div>
+    </section>
+
+    <!-- Live Telemetry & Anti-Hijacking Inspector -->
+    <aside class="sidebar">
+      <!-- Telemetry KPIs -->
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Live Telemetry &amp; Invariants</div>
+          <div class="panel-subtitle" id="tickCounter">TICK #0</div>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Tick Latency vs 2000ms SLA</div>
+            <div class="kpi-value">
+              <span id="kpiLatency">— ms</span>
+              <span id="kpiSlaBadge" class="pill ok">SLA OK</span>
+            </div>
+            <div class="bar-track"><div id="latencyBar" class="bar-fill" style="width: 2%"></div></div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Total Welfare Score</div>
+            <div class="kpi-value"><span id="kpiWelfare">0.0</span></div>
+            <div class="kpi-sub" id="kpiMatchesSub">0 matches completed</div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Match Rate / FEMA Critical</div>
+            <div class="kpi-value"><span id="kpiMatchRate">0%</span></div>
+            <div class="kpi-sub" id="kpiFemaRate">FEMA/Med: 0%</div>
+          </div>
+
+          <div class="kpi-card">
+            <div class="kpi-label">Fleet Status</div>
+            <div class="kpi-value"><span id="kpiFleet">0 / 0</span></div>
+            <div class="kpi-sub" id="kpiPendingSub">0 dropped · 0 pending</div>
+          </div>
+
+          <div class="kpi-card full">
+            <div class="kpi-label">Capacity &amp; Double-Dispatch Invariant Gate</div>
+            <div class="obf-row">
+              <span id="kpiInvariantText" class="kpi-sub">Awaiting tick verification…</span>
+              <span id="kpiInvariantBadge" class="pill ok"><span class="dot"></span>PASS</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Anti-Hijacking Waypoint Obfuscator Inspector -->
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Anti-Hijacking Waypoint Obfuscator</div>
+          <span id="obfStatusPill" class="pill warn"><span class="dot"></span>FINAL HIDDEN</span>
+        </div>
+        <div class="obf-body">
+          <select id="routeSelect" aria-label="Select matched route"></select>
+
+          <div>
+            <div class="obf-row" style="margin-bottom:4px;">
+              <span class="kpi-label">Simulated Driver Approach</span>
+              <span class="kpi-sub" id="obfProgressLabel">0% · — m to dropoff</span>
+            </div>
+            <input id="obfSlider" type="range" min="0" max="100" step="1" value="15" />
+            <div class="bar-track" style="margin-top:6px;">
+              <div id="obfDistBar" class="bar-fill" style="width:15%; background:var(--warn);"></div>
+            </div>
+          </div>
+
+          <div class="obf-row">
+            <button id="btnObfStep" type="button">Step +10% Closer</button>
+            <button id="btnObfReset" type="button">Reset to Pickup</button>
+          </div>
+
+          <div class="obf-grid">
+            <div class="obf-kv">
+              <span class="obf-k">Disclosed Waypoint</span>
+              <span class="obf-v" id="obfCoord">—</span>
+            </div>
+            <div class="obf-kv">
+              <span class="obf-k">Checkpoint / Terminal</span>
+              <span class="obf-v" id="obfCheckpoint">—</span>
+            </div>
+            <div class="obf-kv">
+              <span class="obf-k">Approx H3 Cell</span>
+              <span class="obf-v" id="obfH3">—</span>
+            </div>
+            <div class="obf-kv">
+              <span class="obf-k">SHA-256 Token</span>
+              <span class="obf-v" id="obfToken">—</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recent Matches Table -->
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Active Dispatch Assignments</div>
+          <div class="panel-subtitle" id="matchCountLabel">0 active</div>
+        </div>
+        <div class="feed-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Driver</th>
+                <th>Request</th>
+                <th>Tier</th>
+                <th>Welfare</th>
+              </tr>
+            </thead>
+            <tbody id="matchesBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const MAP_W = 920;
+    const MAP_H = 600;
+    const PAD = 42;
+
+    const app = {
+      state: null,
+      selectedRequestId: null,
+      probeResult: null,
+      eventSource: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function priorityColor(priority) {
+      switch (priority) {
+        case "DisasterTriageFema": return "#ef4444";
+        case "MedicalCritical": return "#a855f7";
+        case "Expedited": return "#06b6d4";
+        default: return "#94a3b8";
+      }
+    }
+
+    function priorityBadge(priority) {
+      switch (priority) {
+        case "DisasterTriageFema": return '<span class="tag fema">FEMA</span>';
+        case "MedicalCritical": return '<span class="tag med">MED</span>';
+        case "Expedited": return '<span class="tag exp">EXP</span>';
+        default: return '<span class="tag std">STD</span>';
+      }
+    }
+
+    function computeBounds(state) {
+      const lats = [];
+      const lngs = [];
+      for (const d of state.drivers || []) { lats.push(d.lat); lngs.push(d.lng); }
+      for (const r of state.all_requests || []) {
+        lats.push(r.pickup.lat, r.dropoff.lat);
+        lngs.push(r.pickup.lng, r.dropoff.lng);
+      }
+      if (!lats.length) {
+        return { minLat: 29.74, maxLat: 30.16, minLng: -90.33, maxLng: -89.81 };
+      }
+      const minLat = Math.min(...lats) - 0.025;
+      const maxLat = Math.max(...lats) + 0.025;
+      const minLng = Math.min(...lngs) - 0.025;
+      const maxLng = Math.max(...lngs) + 0.025;
+      return { minLat, maxLat, minLng, maxLng };
+    }
+
+    function project(lat, lng, b) {
+      const x = PAD + ((lng - b.minLng) / Math.max(1e-6, b.maxLng - b.minLng)) * (MAP_W - PAD * 2);
+      const y = MAP_H - PAD - ((lat - b.minLat) / Math.max(1e-6, b.maxLat - b.minLat)) * (MAP_H - PAD * 2);
+      return { x, y };
+    }
+
+    function svgEl(tag, attrs = {}) {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      return node;
+    }
+
+    function attachTooltip(node, html) {
+      const tip = $("mapTooltip");
+      const box = $("mapContainer");
+      node.addEventListener("mouseenter", (e) => {
+        tip.innerHTML = html;
+        tip.style.opacity = "1";
+        moveTip(e);
+      });
+      node.addEventListener("mousemove", moveTip);
+      node.addEventListener("mouseleave", () => { tip.style.opacity = "0"; });
+      function moveTip(e) {
+        const r = box.getBoundingClientRect();
+        const left = Math.min(r.width - 265, Math.max(10, e.clientX - r.left + 14));
+        const top = Math.min(r.height - 90, Math.max(10, e.clientY - r.top + 14));
+        tip.style.left = left + "px";
+        tip.style.top = top + "px";
+      }
+    }
+
+    function renderMap(state) {
+      const svg = $("spatialMap");
+      svg.innerHTML = "";
+      const bounds = computeBounds(state);
+
+      // Background coordinate grid
+      const gridG = svgEl("g", { opacity: "0.35" });
+      for (let i = 0; i <= 6; i++) {
+        const x = PAD + (i / 6) * (MAP_W - PAD * 2);
+        const y = PAD + (i / 6) * (MAP_H - PAD * 2);
+        gridG.appendChild(svgEl("line", { x1: x, y1: PAD, x2: x, y2: MAP_H - PAD, stroke: "#1f304a", "stroke-width": 1 }));
+        gridG.appendChild(svgEl("line", { x1: PAD, y1: y, x2: MAP_W - PAD, y2: y, stroke: "#1f304a", "stroke-width": 1 }));
+        const lngVal = (bounds.minLng + (i / 6) * (bounds.maxLng - bounds.minLng)).toFixed(2);
+        const latVal = (bounds.maxLat - (i / 6) * (bounds.maxLat - bounds.minLat)).toFixed(2);
+        const tx = svgEl("text", { x: x, y: MAP_H - 16, fill: "#5c718f", "font-size": 10, "font-family": "monospace", "text-anchor": "middle" });
+        tx.textContent = `${lngVal}°`;
+        gridG.appendChild(tx);
+        const ty = svgEl("text", { x: 8, y: y + 3, fill: "#5c718f", "font-size": 10, "font-family": "monospace" });
+        ty.textContent = `${latVal}°`;
+        gridG.appendChild(ty);
+      }
+      svg.appendChild(gridG);
+
+      // Matched dispatch arcs (Driver -> Pickup -> Dropoff)
+      const arcsG = svgEl("g");
+      for (const m of state.matches || []) {
+        if (!m.driver_location || !m.pickup || !m.dropoff) continue;
+        const pDrv = project(m.driver_location.lat, m.driver_location.lng, bounds);
+        const pPick = project(m.pickup.lat, m.pickup.lng, bounds);
+        const pDrop = project(m.dropoff.lat, m.dropoff.lng, bounds);
+        const isSelected = m.request_id === app.selectedRequestId;
+        const color = priorityColor(m.priority);
+
+        // Deadhead leg (driver -> pickup)
+        const deadhead = svgEl("line", {
+          x1: pDrv.x, y1: pDrv.y, x2: pPick.x, y2: pPick.y,
+          stroke: color,
+          "stroke-width": isSelected ? 2.2 : 1.1,
+          "stroke-dasharray": "4 4",
+          opacity: isSelected ? 0.95 : 0.38,
+        });
+        arcsG.appendChild(deadhead);
+
+        // Curved delivery arc (pickup -> dropoff)
+        const mx = (pPick.x + pDrop.x) / 2;
+        const my = (pPick.y + pDrop.y) / 2 - 18;
+        const arc = svgEl("path", {
+          d: `M ${pPick.x} ${pPick.y} Q ${mx} ${my} ${pDrop.x} ${pDrop.y}`,
+          fill: "none",
+          stroke: color,
+          "stroke-width": isSelected ? 2.8 : 1.4,
+          opacity: isSelected ? 1.0 : 0.45,
+          cursor: "pointer",
+        });
+        arc.addEventListener("click", () => selectRoute(m.request_id));
+        attachTooltip(
+          arc,
+          `<strong>${m.request_id}</strong> → ${m.driver_id}<br/>Tier: ${m.priority}${m.requires_cold_chain ? " ❄" : ""}<br/>Deadhead: ${m.deadhead_km} km · Delivery: ${m.delivery_km} km<br/>Welfare: ${m.welfare_score}`
+        );
+        arcsG.appendChild(arc);
+      }
+      svg.appendChild(arcsG);
+
+      // Requests (pickups)
+      const reqG = svgEl("g");
+      for (const r of state.all_requests || []) {
+        const p = project(r.pickup.lat, r.pickup.lng, bounds);
+        const color = priorityColor(r.priority);
+        const isPending = r.status === "pending";
+        let shape;
+        if (r.priority === "DisasterTriageFema") {
+          shape = svgEl("polygon", {
+            points: `${p.x},${p.y - 6} ${p.x + 6},${p.y} ${p.x},${p.y + 6} ${p.x - 6},${p.y}`,
+            fill: color,
+            stroke: isPending ? "#fde68a" : "#070b11",
+            "stroke-width": isPending ? 1.8 : 1,
+          });
+        } else if (r.priority === "MedicalCritical") {
+          shape = svgEl("rect", {
+            x: p.x - 4.5, y: p.y - 4.5, width: 9, height: 9, rx: 1.5,
+            fill: color,
+            stroke: isPending ? "#f3e8ff" : "#070b11",
+            "stroke-width": isPending ? 1.5 : 1,
+          });
+        } else {
+          shape = svgEl("circle", {
+            cx: p.x, cy: p.y, r: isPending ? 4.5 : 3.5,
+            fill: color,
+            opacity: isPending ? 1 : 0.72,
+          });
+        }
+        attachTooltip(
+          shape,
+          `<strong>${r.request_id}</strong> (${r.status.toUpperCase()})<br/>${r.priority}${r.requires_cold_chain ? " · Cold-Chain 2-8°C" : ""}<br/>${r.weight_lbs} lbs · ${r.volume_cuft} cuft · $${r.payout_usd}`
+        );
+        reqG.appendChild(shape);
+      }
+      svg.appendChild(reqG);
+
+      // Drivers
+      const drvG = svgEl("g");
+      for (const d of state.drivers || []) {
+        const p = project(d.lat, d.lng, bounds);
+        if (!d.is_online) {
+          const xG = svgEl("g", { opacity: 0.78 });
+          xG.appendChild(svgEl("line", { x1: p.x - 4, y1: p.y - 4, x2: p.x + 4, y2: p.y + 4, stroke: "#ef4444", "stroke-width": 1.6 }));
+          xG.appendChild(svgEl("line", { x1: p.x + 4, y1: p.y - 4, x2: p.x - 4, y2: p.y + 4, stroke: "#ef4444", "stroke-width": 1.6 }));
+          attachTooltip(xG, `<strong>${d.driver_id}</strong> · OFFLINE / DROPPED<br/>Cap: ${d.available_weight_lbs}/${d.max_weight_lbs} lbs`);
+          drvG.appendChild(xG);
+          continue;
+        }
+        if (d.cold_chain_capable) {
+          drvG.appendChild(svgEl("circle", {
+            cx: p.x, cy: p.y, r: 6.5, fill: "none", stroke: "#38bdf8", "stroke-width": 1.3, opacity: 0.85,
+          }));
+        }
+        const dot = svgEl("circle", {
+          cx: p.x, cy: p.y, r: 3.6, fill: "#10b981", stroke: "#04140e", "stroke-width": 1,
+        });
+        attachTooltip(
+          dot,
+          `<strong>${d.driver_id}</strong> · ONLINE${d.cold_chain_capable ? " ❄ REEFER" : ""}<br/>Weight: ${d.available_weight_lbs}/${d.max_weight_lbs} lbs<br/>Volume: ${d.available_volume_cuft}/${d.max_volume_cuft} cuft`
+        );
+        drvG.appendChild(dot);
+      }
+      svg.appendChild(drvG);
+
+      // Render active Obfuscator probe marker on map
+      if (app.probeResult && app.probeResult.request_id === app.selectedRequestId) {
+        const simP = project(app.probeResult.simulated_location.lat, app.probeResult.simulated_location.lng, bounds);
+        const wpP = project(app.probeResult.disclosed_waypoint.lat, app.probeResult.disclosed_waypoint.lng, bounds);
+        const obfG = svgEl("g");
+        obfG.appendChild(svgEl("line", {
+          x1: simP.x, y1: simP.y, x2: wpP.x, y2: wpP.y,
+          stroke: app.probeResult.is_terminal ? "#10b981" : "#f59e0b",
+          "stroke-width": 2,
+          "stroke-dasharray": "3 2",
+        }));
+        obfG.appendChild(svgEl("circle", {
+          cx: simP.x, cy: simP.y, r: 6.5,
+          fill: "#f8fafc", stroke: "#06b6d4", "stroke-width": 2.5,
+        }));
+        obfG.appendChild(svgEl("circle", {
+          cx: wpP.x, cy: wpP.y, r: 8,
+          fill: "none", stroke: app.probeResult.is_terminal ? "#10b981" : "#f59e0b", "stroke-width": 2,
+        }));
+        svg.appendChild(obfG);
+      }
+    }
+
+    function renderTelemetry(state) {
+      const inv = state.invariants || {};
+      $("scenarioPill").textContent = `SCENARIO: ${(state.scenario || "custom").toUpperCase()}`;
+      $("tickCounter").textContent = `TICK #${state.tick_count || 0}`;
+
+      $("btnMetro").classList.toggle("active", state.scenario === "normal_metro");
+      $("btnKatrina").classList.toggle("active", state.scenario === "katrina_disaster");
+
+      const latency = Number(state.last_tick_latency_ms || 0);
+      $("kpiLatency").textContent = `${latency.toFixed(1)} ms`;
+      const pct = Math.min(100, Math.max(2, (latency / 2000) * 100));
+      const bar = $("latencyBar");
+      bar.style.width = `${pct}%`;
+      bar.style.background = latency < 1000 ? "var(--ok)" : (latency < 2000 ? "var(--warn)" : "var(--danger)");
+      const slaBadge = $("kpiSlaBadge");
+      slaBadge.className = `pill ${inv.latency_sla_ok !== false ? "ok" : "danger"}`;
+      slaBadge.textContent = inv.latency_sla_ok !== false ? "SLA OK" : "SLA BREACH";
+
+      $("kpiWelfare").textContent = Number(inv.total_welfare_score || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
+      $("kpiMatchesSub").textContent = `${inv.matched_requests || 0} matches completed`;
+
+      $("kpiMatchRate").textContent = `${Number(inv.match_rate_percent || 0).toFixed(1)}%`;
+      $("kpiFemaRate").textContent = `FEMA/Med: ${Number(inv.fema_critical_match_rate_percent || 0).toFixed(1)}%`;
+
+      $("kpiFleet").textContent = `${inv.online_drivers || 0} / ${inv.total_drivers || 0}`;
+      $("kpiPendingSub").textContent = `${inv.dropped_drivers || 0} dropped · ${inv.pending_requests || 0} pending`;
+
+      const violations = (inv.capacity_overrun_violations || 0) + (inv.double_dispatch_violations || 0);
+      $("kpiInvariantText").textContent =
+        `Capacity overruns: ${inv.capacity_overrun_violations || 0} · Double-dispatch: ${inv.double_dispatch_violations || 0} · Offline assigned: ${inv.offline_drivers_dispatched || 0}`;
+      const invBadge = $("kpiInvariantBadge");
+      invBadge.className = `pill ${inv.passed_all_invariants ? "ok" : "danger"}`;
+      invBadge.innerHTML = `<span class="dot"></span>${inv.passed_all_invariants ? "PASS · 0 VIOLATIONS" : `${violations} VIOLATIONS`}`;
+
+      // Matches table & route selector
+      const matches = state.matches || [];
+      $("matchCountLabel").textContent = `${matches.length} active`;
+      const select = $("routeSelect");
+      const prevSelected = app.selectedRequestId;
+      select.innerHTML = "";
+      if (!matches.length) {
+        const opt = document.createElement("option");
+        opt.textContent = "No active matched routes yet";
+        select.appendChild(opt);
+        app.selectedRequestId = null;
+      } else {
+        for (const m of matches) {
+          const opt = document.createElement("option");
+          opt.value = m.request_id;
+          opt.textContent = `${m.request_id} (${m.driver_id} · ${m.priority})`;
+          select.appendChild(opt);
+        }
+        const stillExists = matches.some((m) => m.request_id === prevSelected);
+        app.selectedRequestId = stillExists ? prevSelected : matches[0].request_id;
+        select.value = app.selectedRequestId;
+      }
+
+      const tbody = $("matchesBody");
+      tbody.innerHTML = "";
+      for (const m of matches.slice(-30).reverse()) {
+        const tr = document.createElement("tr");
+        tr.className = `match-row${m.request_id === app.selectedRequestId ? " selected" : ""}`;
+        tr.innerHTML = `
+          <td>${m.driver_id}</td>
+          <td>${m.request_id}</td>
+          <td>${priorityBadge(m.priority)}${m.requires_cold_chain ? '<span class="tag cold">❄</span>' : ""}</td>
+          <td>${Number(m.welfare_score).toFixed(1)}</td>
+        `;
+        tr.addEventListener("click", () => selectRoute(m.request_id));
+        tbody.appendChild(tr);
+      }
+    }
+
+    async function selectRoute(requestId) {
+      app.selectedRequestId = requestId;
+      $("routeSelect").value = requestId;
+      await probeObfuscator(Number($("obfSlider").value) / 100);
+      if (app.state) {
+        renderTelemetry(app.state);
+        renderMap(app.state);
+      }
+    }
+
+    async function probeObfuscator(progress) {
+      if (!app.selectedRequestId) return;
+      try {
+        const res = await fetch("/api/obfuscator/probe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request_id: app.selectedRequestId, progress }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        app.probeResult = data;
+
+        const pct = Math.round(data.progress * 100);
+        $("obfProgressLabel").textContent = `${pct}% · ${Math.round(data.distance_to_destination_m)}m to dropoff`;
+        const pill = $("obfStatusPill");
+        const bar = $("obfDistBar");
+        bar.style.width = `${pct}%`;
+
+        if (data.is_terminal) {
+          pill.className = "pill ok";
+          pill.innerHTML = '<span class="dot"></span>TERMINAL UNLOCKED (&lt;800m)';
+          bar.style.background = "var(--ok)";
+        } else {
+          pill.className = "pill warn";
+          pill.innerHTML = '<span class="dot"></span>FINAL DROPOFF HIDDEN';
+          bar.style.background = "var(--warn)";
+        }
+
+        $("obfCoord").textContent = `${data.disclosed_waypoint.lat}, ${data.disclosed_waypoint.lng}`;
+        $("obfCheckpoint").textContent = data.is_terminal
+          ? `TERMINAL (${data.checkpoint_index}/${data.total_checkpoints})`
+          : `Step ${data.checkpoint_index + 1} / ${data.total_checkpoints} (Obfuscated)`;
+        $("obfH3").textContent = data.h3_cell_approx;
+        $("obfToken").textContent = data.checkpoint_token;
+
+        if (app.state) renderMap(app.state);
+      } catch (err) {
+        console.error("Obfuscator probe failed:", err);
+      }
+    }
+
+    function applyState(state) {
+      app.state = state;
+      renderTelemetry(state);
+      renderMap(state);
+      if (app.selectedRequestId && (!app.probeResult || app.probeResult.request_id !== app.selectedRequestId)) {
+        probeObfuscator(Number($("obfSlider").value) / 100);
+      }
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch("/api/health");
+        const h = await res.json();
+        const pill = $("rustPill");
+        if (h.stmp_match_ready) {
+          pill.className = "pill ok";
+          pill.innerHTML = '<span class="dot"></span>RUST stmp_match READY';
+        } else {
+          pill.className = "pill danger";
+          pill.innerHTML = '<span class="dot"></span>RUST stmp_match MISSING';
+        }
+      } catch (_) {}
+    }
+
+    async function loadScenario(scenario, dropoutRatio) {
+      showToast(`Loading ${scenario} scenario…`);
+      const res = await fetch("/api/scenario", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario, dropout_ratio: dropoutRatio }),
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(`Error: ${data.error}`); return; }
+      app.probeResult = null;
+      $("obfSlider").value = 15;
+      applyState(data.state);
+      showToast(`${scenario}: ${data.matches_completed} matches in ${data.latency_ms}ms`);
+    }
+
+    async function runTick() {
+      const res = await fetch("/api/tick", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await res.json();
+      if (!res.ok) { showToast(`Tick error: ${data.error}`); return; }
+      const stateRes = await fetch("/api/state");
+      applyState(await stateRes.json());
+      showToast(`Tick #${data.tick_count}: ${data.new_matches_count} new matches in ${data.latency_ms}ms`);
+    }
+
+    async function injectFemaRequest() {
+      const rand = (min, max) => Number((min + Math.random() * (max - min)).toFixed(5));
+      const payload = {
+        priority: "DisasterTriageFema",
+        weight_lbs: 145.0,
+        volume_cuft: 11.5,
+        requires_cold_chain: true,
+        pickup_lat: rand(29.88, 30.02),
+        pickup_lng: rand(-90.16, -89.98),
+        dropoff_lat: rand(29.86, 30.05),
+        dropoff_lng: rand(-90.18, -89.95),
+        payout_usd: 325.0,
+      };
+      const res = await fetch("/api/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) { showToast(`Inject error: ${data.error}`); return; }
+      const stateRes = await fetch("/api/state");
+      applyState(await stateRes.json());
+      showToast(`Injected FEMA Cold-Chain ${data.request.request_id} — run Tick to dispatch`);
+    }
+
+    function connectSSE() {
+      const pill = $("ssePill");
+      const es = new EventSource("/api/stream");
+      app.eventSource = es;
+      es.addEventListener("open", () => {
+        pill.className = "pill ok";
+        pill.innerHTML = '<span class="dot"></span>LIVE 2.0s SSE';
+      });
+      es.addEventListener("snapshot", (ev) => {
+        try {
+          applyState(JSON.parse(ev.data));
+        } catch (err) {
+          console.error("Bad SSE snapshot:", err);
+        }
+      });
+      es.addEventListener("error", () => {
+        pill.className = "pill warn";
+        pill.innerHTML = '<span class="dot"></span>SSE RECONNECTING';
+      });
+    }
+
+    // Wire UI events
+    $("btnMetro").addEventListener("click", () => loadScenario("normal_metro", 0.0));
+    $("btnKatrina").addEventListener("click", () => loadScenario("katrina_disaster", 0.40));
+    $("btnTick").addEventListener("click", runTick);
+    $("btnInjectFema").addEventListener("click", injectFemaRequest);
+    $("routeSelect").addEventListener("change", (e) => selectRoute(e.target.value));
+    $("obfSlider").addEventListener("input", (e) => probeObfuscator(Number(e.target.value) / 100));
+    $("btnObfStep").addEventListener("click", () => {
+      const slider = $("obfSlider");
+      const next = Math.min(100, Number(slider.value) + 10);
+      slider.value = next;
+      probeObfuscator(next / 100);
+    });
+    $("btnObfReset").addEventListener("click", () => {
+      $("obfSlider").value = 0;
+      probeObfuscator(0);
+    });
+
+    // Boot
+    (async () => {
+      await refreshHealth();
+      const res = await fetch("/api/state");
+      if (res.ok) applyState(await res.json());
+      connectSSE();
+    })();
+  </script>
+</body>
+</html>
