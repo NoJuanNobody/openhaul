@@ -263,6 +263,178 @@ impl BipartiteGraph {
         }
         assignments
     }
+
+    /// Optimal maximum-weight bipartite matching solver using the Kuhn-Munkres
+    /// (Hungarian) algorithm over exact fixed-point integer weights.
+    ///
+    /// Maximizes total `welfare_score` across non-overlapping `(driver, request)`
+    /// assignments while respecting all hard feasibility constraints already
+    /// encoded in `self.candidate_edges`. Edges with non-positive or non-finite
+    /// welfare scores are excluded (leaving a node unmatched contributes 0).
+    pub fn solve_optimal_welfare_max(&self) -> Vec<MatchEdge> {
+        // Scale f64 welfare scores to fixed-point i128 (micro-units) so dual
+        // potentials and slack updates are exact with zero floating-point drift.
+        const WEIGHT_SCALE: f64 = 1_000_000.0;
+
+        let feasible_edges: Vec<&MatchEdge> = self
+            .candidate_edges
+            .iter()
+            .filter(|e| e.is_feasible && e.welfare_score.is_finite() && e.welfare_score > 0.0)
+            .collect();
+
+        if feasible_edges.is_empty() {
+            return Vec::new();
+        }
+
+        // Deterministically sort driver and request partitions so output never
+        // depends on HashMap iteration order.
+        let mut driver_ids: Vec<&str> = feasible_edges
+            .iter()
+            .map(|e| e.driver_id.as_str())
+            .collect();
+        driver_ids.sort_unstable();
+        driver_ids.dedup();
+
+        let mut request_ids: Vec<&str> = feasible_edges
+            .iter()
+            .map(|e| e.request_id.as_str())
+            .collect();
+        request_ids.sort_unstable();
+        request_ids.dedup();
+
+        let driver_idx: HashMap<&str, usize> = driver_ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id, i))
+            .collect();
+        let request_idx: HashMap<&str, usize> = request_ids
+            .iter()
+            .enumerate()
+            .map(|(j, &id)| (id, j))
+            .collect();
+
+        let num_drivers = driver_ids.len();
+        let num_requests = request_ids.len();
+
+        // Ensure rows <= cols for the O(n^2 * m) rectangular Hungarian solver.
+        let transposed = num_drivers > num_requests;
+        let (rows, cols) = if transposed {
+            (num_requests, num_drivers)
+        } else {
+            (num_drivers, num_requests)
+        };
+
+        let mut weights = vec![0i128; rows * cols];
+        let mut edge_grid: Vec<Option<&MatchEdge>> = vec![None; rows * cols];
+        let mut max_weight: i128 = 0;
+
+        for edge in feasible_edges {
+            let d = driver_idx[edge.driver_id.as_str()];
+            let r = request_idx[edge.request_id.as_str()];
+            let (row, col) = if transposed { (r, d) } else { (d, r) };
+            let scaled = ((edge.welfare_score * WEIGHT_SCALE).round() as i128).max(1);
+            let slot = row * cols + col;
+            if scaled > weights[slot] {
+                weights[slot] = scaled;
+                edge_grid[slot] = Some(edge);
+                if scaled > max_weight {
+                    max_weight = scaled;
+                }
+            }
+        }
+
+        if max_weight == 0 {
+            return Vec::new();
+        }
+
+        // Convert maximization to non-negative minimization: cost = max_weight - weight.
+        // Missing / infeasible edges have weight 0 (cost = max_weight), so leaving a
+        // node unmatched is implicitly represented and filtered out after solving.
+        let cost: Vec<i128> = weights.iter().map(|&w| max_weight - w).collect();
+
+        // Potentials-based Hungarian algorithm (1-indexed, rows <= cols).
+        let mut u = vec![0i128; rows + 1];
+        let mut v = vec![0i128; cols + 1];
+        let mut p = vec![0usize; cols + 1];
+        let mut way = vec![0usize; cols + 1];
+
+        for i in 1..=rows {
+            p[0] = i;
+            let mut j0 = 0usize;
+            let mut minv = vec![i128::MAX; cols + 1];
+            let mut used = vec![false; cols + 1];
+
+            loop {
+                used[j0] = true;
+                let i0 = p[j0];
+                let mut delta = i128::MAX;
+                let mut j1 = 0usize;
+
+                let row_offset = (i0 - 1) * cols;
+                for j in 1..=cols {
+                    if !used[j] {
+                        let cur = cost[row_offset + (j - 1)] - u[i0] - v[j];
+                        if cur < minv[j] {
+                            minv[j] = cur;
+                            way[j] = j0;
+                        }
+                        if minv[j] < delta {
+                            delta = minv[j];
+                            j1 = j;
+                        }
+                    }
+                }
+
+                for j in 0..=cols {
+                    if used[j] {
+                        u[p[j]] += delta;
+                        v[j] -= delta;
+                    } else {
+                        minv[j] -= delta;
+                    }
+                }
+
+                j0 = j1;
+                if p[j0] == 0 {
+                    break;
+                }
+            }
+
+            loop {
+                let j1 = way[j0];
+                p[j0] = p[j1];
+                j0 = j1;
+                if j0 == 0 {
+                    break;
+                }
+            }
+        }
+
+        // Extract matched real edges (ignoring zero-weight non-edge pairings).
+        let mut assignments = Vec::new();
+        for j in 1..=cols {
+            let row = p[j];
+            if row != 0 {
+                let slot = (row - 1) * cols + (j - 1);
+                if weights[slot] > 0 {
+                    if let Some(edge) = edge_grid[slot] {
+                        assignments.push(edge.clone());
+                    }
+                }
+            }
+        }
+
+        // Sort deterministically descending by welfare score, then driver/request IDs.
+        assignments.sort_by(|a, b| {
+            b.welfare_score
+                .partial_cmp(&a.welfare_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.driver_id.cmp(&b.driver_id))
+                .then_with(|| a.request_id.cmp(&b.request_id))
+        });
+
+        assignments
+    }
 }
 
 /// Wire input for one matching pass (the JSON document read by `stmp_match`).
@@ -278,7 +450,7 @@ pub struct MatchOutput {
     pub matches: Vec<MatchEdge>,
 }
 
-/// Builds the bipartite graph, scores feasible edges, and returns the greedy
+/// Builds the bipartite graph, scores feasible edges, and returns the optimal
 /// welfare-maximizing non-overlapping assignment.
 pub fn run_matching(input: MatchInput) -> MatchOutput {
     let mut graph = BipartiteGraph::new();
@@ -290,7 +462,7 @@ pub fn run_matching(input: MatchInput) -> MatchOutput {
     }
     graph.compute_candidate_edges();
     MatchOutput {
-        matches: graph.solve_greedy_welfare_max(),
+        matches: graph.solve_optimal_welfare_max(),
     }
 }
 
@@ -387,5 +559,446 @@ mod tests {
         assert_eq!(matches[0].driver_id, "drv_001");
         assert_eq!(matches[0].request_id, "req_fema_101");
         assert!(matches[0].welfare_score > 0.0);
+    }
+
+    fn make_driver(
+        id: &str,
+        lat: f64,
+        lng: f64,
+        weight_lbs: f64,
+        volume_cuft: f64,
+        cold_chain: bool,
+        is_online: bool,
+    ) -> DriverCapacityMatrix {
+        DriverCapacityMatrix {
+            driver_id: id.to_string(),
+            max_weight_lbs: weight_lbs,
+            available_weight_lbs: weight_lbs,
+            max_volume_cuft: volume_cuft,
+            available_volume_cuft: volume_cuft,
+            cold_chain_capable: cold_chain,
+            current_location: Coordinate::new(lat, lng),
+            current_cell: H3Cell::new("8844594245fffff", 8),
+            planned_trajectory: vec![],
+            is_online,
+        }
+    }
+
+    fn make_request(
+        id: &str,
+        pickup: Coordinate,
+        dropoff: Coordinate,
+        weight_lbs: f64,
+        volume_cuft: f64,
+        requires_cold_chain: bool,
+        priority: PriorityLevel,
+        payout_usd: f64,
+    ) -> DeliveryRequest {
+        DeliveryRequest {
+            request_id: id.to_string(),
+            pickup_location: pickup,
+            pickup_cell: H3Cell::new("8844594245fffff", 8),
+            dropoff_location: dropoff,
+            dropoff_cell: H3Cell::new("8844594247fffff", 8),
+            weight_lbs,
+            volume_cuft,
+            requires_cold_chain,
+            min_temp_celsius: if requires_cold_chain { Some(2.0) } else { None },
+            max_temp_celsius: if requires_cold_chain { Some(8.0) } else { None },
+            priority,
+            deadline_epoch_s: 1770000000,
+            payout_usd,
+        }
+    }
+
+    fn total_welfare(edges: &[MatchEdge]) -> f64 {
+        edges.iter().map(|e| e.welfare_score).sum()
+    }
+
+    #[test]
+    fn optimal_matching_beats_greedy_on_complete_graph_counterexample() {
+        // Classic 2x2 crossing-path counterexample where all 4 edges are feasible:
+        // drv_a is slightly closer to req_1 than drv_b is, making (drv_a, req_1)
+        // the single highest-welfare edge. Greedy locks in (drv_a, req_1) and is
+        // forced into the long-deadhead pair (drv_b, req_2), whereas optimal
+        // pairs (drv_a, req_2) + (drv_b, req_1) for strictly higher total welfare.
+        let mut graph = BipartiteGraph::new();
+        graph.add_driver(make_driver("drv_a", 29.95, -90.07, 800.0, 45.0, false, true));
+        graph.add_driver(make_driver("drv_b", 29.95, -90.20, 800.0, 45.0, false, true));
+
+        let req_1_pickup = Coordinate::new(29.95, -90.13); // ~5.8 km from A, ~6.7 km from B
+        let req_2_pickup = Coordinate::new(29.95, -89.95); // ~11.6 km from A, ~24.1 km from B
+        let dropoff_1 = Coordinate::new(29.96, -90.13);
+        let dropoff_2 = Coordinate::new(29.96, -89.95);
+
+        graph.add_request(make_request(
+            "req_1",
+            req_1_pickup,
+            dropoff_1,
+            100.0,
+            10.0,
+            false,
+            PriorityLevel::Standard,
+            100.0,
+        ));
+        graph.add_request(make_request(
+            "req_2",
+            req_2_pickup,
+            dropoff_2,
+            100.0,
+            10.0,
+            false,
+            PriorityLevel::Standard,
+            98.0,
+        ));
+        graph.compute_candidate_edges();
+
+        let greedy = graph.solve_greedy_welfare_max();
+        let optimal = graph.solve_optimal_welfare_max();
+
+        assert_eq!(greedy.len(), 2);
+        assert_eq!(optimal.len(), 2);
+        assert!(
+            total_welfare(&optimal) > total_welfare(&greedy) + 5.0,
+            "expected optimal ({:.2}) to beat greedy ({:.2}) by > 5.0",
+            total_welfare(&optimal),
+            total_welfare(&greedy)
+        );
+
+        let opt_pairs: HashMap<&str, &str> = optimal
+            .iter()
+            .map(|e| (e.driver_id.as_str(), e.request_id.as_str()))
+            .collect();
+        assert_eq!(opt_pairs.get("drv_a"), Some(&"req_2"));
+        assert_eq!(opt_pairs.get("drv_b"), Some(&"req_1"));
+    }
+
+    #[test]
+    fn optimal_matching_beats_greedy_on_constrained_blocking_counterexample() {
+        // drv_a has cold-chain capability; drv_b does not.
+        // Greedy assigns drv_a to req_standard (highest individual edge) and leaves
+        // req_cold completely unserved; optimal assigns drv_a -> req_cold and
+        // drv_b -> req_standard, serving both requests with much higher welfare.
+        let origin = Coordinate::new(29.9511, -90.0715);
+        let dropoff = Coordinate::new(29.9700, -90.0500);
+
+        let mut graph = BipartiteGraph::new();
+        graph.add_driver(make_driver("drv_a", origin.lat, origin.lng, 800.0, 45.0, true, true));
+        graph.add_driver(make_driver("drv_b", 30.0800, -90.0715, 800.0, 45.0, false, true));
+
+        graph.add_request(make_request(
+            "req_standard",
+            origin,
+            dropoff,
+            100.0,
+            10.0,
+            false,
+            PriorityLevel::Standard,
+            100.0,
+        ));
+        graph.add_request(make_request(
+            "req_cold",
+            origin,
+            dropoff,
+            100.0,
+            10.0,
+            true,
+            PriorityLevel::Standard,
+            90.0,
+        ));
+        graph.compute_candidate_edges();
+
+        let greedy = graph.solve_greedy_welfare_max();
+        let optimal = graph.solve_optimal_welfare_max();
+
+        assert_eq!(greedy.len(), 1);
+        assert_eq!(optimal.len(), 2);
+        assert!(
+            total_welfare(&optimal) > total_welfare(&greedy) + 70.0,
+            "expected optimal ({:.2}) to beat greedy ({:.2}) by > 70.0",
+            total_welfare(&optimal),
+            total_welfare(&greedy)
+        );
+
+        let opt_pairs: HashMap<&str, &str> = optimal
+            .iter()
+            .map(|e| (e.driver_id.as_str(), e.request_id.as_str()))
+            .collect();
+        assert_eq!(opt_pairs.get("drv_a"), Some(&"req_cold"));
+        assert_eq!(opt_pairs.get("drv_b"), Some(&"req_standard"));
+    }
+
+    #[test]
+    fn optimal_matching_respects_fema_cold_chain_and_capacity_constraints() {
+        let origin = Coordinate::new(29.9511, -90.0715);
+        let dropoff = Coordinate::new(29.9700, -90.0500);
+        let far_away = Coordinate::new(30.5000, -90.0715); // > 60 km away (> 40 km cutoff)
+
+        let input = MatchInput {
+            drivers: vec![
+                // Offline driver: must never be matched.
+                make_driver("drv_offline", origin.lat, origin.lng, 1000.0, 60.0, true, false),
+                // Small non-cold-chain driver: only 200 lbs, 10 cu ft.
+                make_driver("drv_small", origin.lat, origin.lng, 200.0, 10.0, false, true),
+                // Heavy cold-chain driver: 800 lbs, 45 cu ft, cold-chain capable.
+                make_driver("drv_cold", origin.lat, origin.lng, 800.0, 45.0, true, true),
+            ],
+            requests: vec![
+                // Exceeds drv_small weight (500 > 200), requires cold-chain -> only drv_cold.
+                make_request(
+                    "req_heavy_cold_fema",
+                    origin,
+                    dropoff,
+                    500.0,
+                    20.0,
+                    true,
+                    PriorityLevel::DisasterTriageFema,
+                    80.0,
+                ),
+                // Exceeds drv_small volume (15 > 10), no cold-chain, lower welfare than FEMA.
+                make_request(
+                    "req_bulky_std",
+                    origin,
+                    dropoff,
+                    100.0,
+                    15.0,
+                    false,
+                    PriorityLevel::Standard,
+                    150.0,
+                ),
+                // Beyond 40km deadhead cutoff: must never be matched.
+                make_request(
+                    "req_far",
+                    far_away,
+                    dropoff,
+                    50.0,
+                    5.0,
+                    false,
+                    PriorityLevel::DisasterTriageFema,
+                    500.0,
+                ),
+                // Fits drv_small (150 lbs <= 200, 8 cu ft <= 10, no cold-chain).
+                make_request(
+                    "req_small_std",
+                    origin,
+                    dropoff,
+                    150.0,
+                    8.0,
+                    false,
+                    PriorityLevel::Standard,
+                    60.0,
+                ),
+            ],
+        };
+
+        let output = run_matching(input);
+        let pairs: HashMap<&str, &str> = output
+            .matches
+            .iter()
+            .map(|e| (e.driver_id.as_str(), e.request_id.as_str()))
+            .collect();
+
+        assert_eq!(output.matches.len(), 2);
+        assert!(!pairs.contains_key("drv_offline"));
+        assert_eq!(pairs.get("drv_cold"), Some(&"req_heavy_cold_fema"));
+        assert_eq!(pairs.get("drv_small"), Some(&"req_small_std"));
+        assert!(output.matches.iter().all(|e| e.request_id != "req_far"));
+        assert!(output.matches.iter().all(|e| e.deadhead_distance_km <= DEADHEAD_CUTOFF_KM));
+    }
+
+    #[test]
+    fn optimal_matching_handles_rectangular_empty_and_negative_welfare_graphs() {
+        // 1. Empty graph
+        let empty = run_matching(MatchInput {
+            drivers: vec![],
+            requests: vec![],
+        });
+        assert!(empty.matches.is_empty());
+
+        // 2. Negative welfare edge (low payout, long deadhead) should remain unmatched
+        let neg = run_matching(MatchInput {
+            drivers: vec![make_driver("drv_0", 29.95, -90.07, 800.0, 45.0, false, true)],
+            requests: vec![make_request(
+                "req_neg",
+                Coordinate::new(30.25, -90.07), // ~33.3 km deadhead -> -25 penalty
+                Coordinate::new(30.251, -90.07),
+                50.0,
+                5.0,
+                false,
+                PriorityLevel::Standard,
+                5.0, // payout $5 - $25 deadhead < 0
+            )],
+        });
+        assert!(neg.matches.is_empty());
+
+        // 3. More drivers than requests (transposed = true)
+        let origin = Coordinate::new(29.95, -90.07);
+        let dropoff = Coordinate::new(29.97, -90.05);
+        let more_drivers = run_matching(MatchInput {
+            drivers: (0..5)
+                .map(|i| {
+                    make_driver(
+                        &format!("drv_{i}"),
+                        origin.lat + (i as f64) * 0.01,
+                        origin.lng,
+                        800.0,
+                        45.0,
+                        false,
+                        true,
+                    )
+                })
+                .collect(),
+            requests: (0..2)
+                .map(|j| {
+                    make_request(
+                        &format!("req_{j}"),
+                        origin,
+                        dropoff,
+                        100.0,
+                        10.0,
+                        false,
+                        PriorityLevel::Standard,
+                        100.0,
+                    )
+                })
+                .collect(),
+        });
+        assert_eq!(more_drivers.matches.len(), 2);
+
+        // 4. More requests than drivers (transposed = false)
+        let more_requests = run_matching(MatchInput {
+            drivers: (0..2)
+                .map(|i| {
+                    make_driver(
+                        &format!("drv_{i}"),
+                        origin.lat,
+                        origin.lng,
+                        800.0,
+                        45.0,
+                        false,
+                        true,
+                    )
+                })
+                .collect(),
+            requests: (0..5)
+                .map(|j| {
+                    make_request(
+                        &format!("req_{j}"),
+                        origin,
+                        dropoff,
+                        100.0,
+                        10.0,
+                        false,
+                        PriorityLevel::Standard,
+                        50.0 + (j as f64) * 20.0,
+                    )
+                })
+                .collect(),
+        });
+        assert_eq!(more_requests.matches.len(), 2);
+        // Should pick the two highest-payout requests: req_4 ($130) and req_3 ($110).
+        let matched_reqs: std::collections::HashSet<&str> = more_requests
+            .matches
+            .iter()
+            .map(|e| e.request_id.as_str())
+            .collect();
+        assert!(matched_reqs.contains("req_4"));
+        assert!(matched_reqs.contains("req_3"));
+    }
+
+    #[test]
+    fn optimal_matching_latency_under_sla_120x80() {
+        let mut drivers = Vec::with_capacity(120);
+        for i in 0..120 {
+            let lat = 29.88 + ((i % 12) as f64) * 0.015;
+            let lng = -90.15 + ((i / 12) as f64) * 0.015;
+            drivers.push(make_driver(
+                &format!("drv_{i:03}"),
+                lat,
+                lng,
+                500.0 + ((i % 6) as f64) * 100.0,
+                20.0 + ((i % 5) as f64) * 10.0,
+                i % 3 == 0,
+                true,
+            ));
+        }
+
+        let mut requests = Vec::with_capacity(80);
+        for j in 0..80 {
+            let pickup = Coordinate::new(
+                29.89 + ((j % 10) as f64) * 0.016,
+                -90.14 + ((j / 10) as f64) * 0.016,
+            );
+            let dropoff = Coordinate::new(pickup.lat + 0.02, pickup.lng + 0.02);
+            let priority = match j % 10 {
+                0 => PriorityLevel::DisasterTriageFema,
+                1 | 2 => PriorityLevel::MedicalCritical,
+                3 | 4 => PriorityLevel::Expedited,
+                _ => PriorityLevel::Standard,
+            };
+            requests.push(make_request(
+                &format!("req_{j:03}"),
+                pickup,
+                dropoff,
+                100.0 + ((j % 5) as f64) * 100.0,
+                10.0 + ((j % 4) as f64) * 8.0,
+                j % 4 == 0,
+                priority,
+                40.0 + ((j % 9) as f64) * 15.0,
+            ));
+        }
+
+        let mut graph = BipartiteGraph::new();
+        for d in &drivers {
+            graph.add_driver(d.clone());
+        }
+        for r in &requests {
+            graph.add_request(r.clone());
+        }
+        graph.compute_candidate_edges();
+        let greedy = graph.solve_greedy_welfare_max();
+
+        let start = std::time::Instant::now();
+        let output = run_matching(MatchInput {
+            drivers: drivers.clone(),
+            requests: requests.clone(),
+        });
+        let elapsed = start.elapsed();
+
+        // Verify uniqueness of assigned drivers & requests and hard constraints.
+        let driver_map: HashMap<&str, &DriverCapacityMatrix> =
+            drivers.iter().map(|d| (d.driver_id.as_str(), d)).collect();
+        let req_map: HashMap<&str, &DeliveryRequest> =
+            requests.iter().map(|r| (r.request_id.as_str(), r)).collect();
+        let mut seen_drivers = std::collections::HashSet::new();
+        let mut seen_requests = std::collections::HashSet::new();
+
+        for edge in &output.matches {
+            assert!(seen_drivers.insert(edge.driver_id.as_str()));
+            assert!(seen_requests.insert(edge.request_id.as_str()));
+            let d = driver_map[edge.driver_id.as_str()];
+            let r = req_map[edge.request_id.as_str()];
+            assert!(d.can_accommodate(r));
+            assert!(edge.deadhead_distance_km <= DEADHEAD_CUTOFF_KM);
+        }
+
+        let opt_welfare = total_welfare(&output.matches);
+        let greedy_welfare = total_welfare(&greedy);
+        assert!(
+            opt_welfare + 1e-6 >= greedy_welfare,
+            "optimal welfare ({opt_welfare:.4}) must be >= greedy welfare ({greedy_welfare:.4})"
+        );
+        assert!(
+            elapsed.as_millis() < 2000,
+            "120x80 optimal matching took {}ms, exceeding 2000ms SLA",
+            elapsed.as_millis()
+        );
+        eprintln!(
+            "120x80 benchmark: elapsed={:.2}ms, matches={}, optimal_welfare={:.2}, greedy_welfare={:.2}",
+            elapsed.as_secs_f64() * 1000.0,
+            output.matches.len(),
+            opt_welfare,
+            greedy_welfare
+        );
     }
 }
