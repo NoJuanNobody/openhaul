@@ -11,7 +11,8 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import List, Tuple
-from ..graph_loop.matcher import Coordinate, DeliveryRequest, Driver, PriorityTier
+from ..graph_loop.custody import derive_h3_cells
+from ..graph_loop.matcher import Coordinate, DeliveryRequest, Driver, H3_RESOLUTION, PriorityTier
 
 
 class SimulationScenario(str, Enum):
@@ -40,13 +41,19 @@ class TelemetryGenerator:
         )
 
     def generate_fleet(self, count: int, cold_chain_ratio: float = 0.35) -> List[Driver]:
-        drivers: List[Driver] = []
+        raw_drivers = []
+        coords: List[Coordinate] = []
         for i in range(count):
             loc = self._random_coordinate(radius_km=20.0)
             weight = self.rng.choice([500.0, 750.0, 1000.0])
             volume = self.rng.choice([20.0, 35.0, 50.0, 60.0])
             is_cold = self.rng.random() < cold_chain_ratio
+            coords.append(loc)
+            raw_drivers.append((i, loc, weight, volume, is_cold))
 
+        h3_cells = derive_h3_cells(coords, resolution=H3_RESOLUTION)
+        drivers: List[Driver] = []
+        for (i, loc, weight, volume, is_cold), cell in zip(raw_drivers, h3_cells):
             drivers.append(
                 Driver(
                     driver_id=f"drv_{i:04d}",
@@ -56,7 +63,7 @@ class TelemetryGenerator:
                     available_volume_cuft=volume,
                     cold_chain_capable=is_cold,
                     current_location=loc,
-                    current_h3_cell=f"884459424{i%16:x}fffff",
+                    current_h3_cell=cell,
                     is_online=True,
                 )
             )
@@ -67,7 +74,8 @@ class TelemetryGenerator:
         count: int,
         scenario: SimulationScenario = SimulationScenario.NORMAL_METRO,
     ) -> List[DeliveryRequest]:
-        requests: List[DeliveryRequest] = []
+        raw_requests = []
+        coords: List[Coordinate] = []
         now = time.time()
 
         for i in range(count):
@@ -111,18 +119,38 @@ class TelemetryGenerator:
                 weight = self.rng.uniform(10.0, 300.0)
                 volume = self.rng.uniform(2.0, 20.0)
 
+            deadline = now + self.rng.uniform(1800, 7200)
+            coords.append(pickup)
+            coords.append(dropoff)
+            raw_requests.append(
+                (i, pickup, dropoff, weight, volume, requires_cold, priority, deadline, payout)
+            )
+
+        h3_cells = derive_h3_cells(coords, resolution=H3_RESOLUTION)
+        requests: List[DeliveryRequest] = []
+        for idx, (
+            i,
+            pickup,
+            dropoff,
+            weight,
+            volume,
+            requires_cold,
+            priority,
+            deadline,
+            payout,
+        ) in enumerate(raw_requests):
             requests.append(
                 DeliveryRequest(
                     request_id=f"req_{scenario.value[:3]}_{i:04d}",
                     pickup_location=pickup,
-                    pickup_h3_cell=f"884459424{i%16:x}fffff",
+                    pickup_h3_cell=h3_cells[2 * idx],
                     dropoff_location=dropoff,
-                    dropoff_h3_cell=f"884459425{i%16:x}fffff",
+                    dropoff_h3_cell=h3_cells[2 * idx + 1],
                     weight_lbs=round(weight, 1),
                     volume_cuft=round(volume, 1),
                     requires_cold_chain=requires_cold,
                     priority=priority,
-                    deadline_epoch_s=now + self.rng.uniform(1800, 7200),
+                    deadline_epoch_s=deadline,
                     payout_usd=round(payout, 2),
                     min_temp_celsius=2.0 if requires_cold else None,
                     max_temp_celsius=8.0 if requires_cold else None,
