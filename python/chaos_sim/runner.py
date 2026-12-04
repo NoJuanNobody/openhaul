@@ -18,6 +18,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
+from ..graph_loop.custody import ZkCustodyBridge, derive_h3_cell
 from ..graph_loop.loop import DispatchGraphLoop
 from ..graph_loop.matcher import PriorityTier
 from .generator import SimulationScenario, TelemetryGenerator
@@ -193,26 +194,93 @@ class ChaosRunner:
 
     def verify_rfid_replay_defense(self) -> bool:
         """
-        Replays a real scan commitment twice; passes only if the first scan is accepted,
-        the replay is flagged, and a fresh scan is accepted.
+        Exercises real Ed25519 RFID signature verification and tamper rejection via
+        `zk_custody_cli`, then checks replay detection on the resulting SHA-256 scan
+        commitments: first scan accepted, duplicate commitment rejected, fresh scan accepted.
         """
+        bridge = ZkCustodyBridge()
+        nola_h3 = derive_h3_cell(29.9511, -90.0715)
+
+        valid_scan = bridge.sign_and_verify_rfid(
+            tag_id="RFID-TAG-0042",
+            package_id="pkg_katrina_med_01",
+            driver_id="drv_0001",
+            timestamp_epoch_s=1700000100,
+            location_h3=nola_h3,
+            tamper=False,
+            seed=42,
+        )
+        if not valid_scan.signature_valid or valid_scan.event is None:
+            return False
+
+        reverified = bridge.verify_rfid(valid_scan.event)
+        if not reverified.signature_valid or reverified.commitment != valid_scan.commitment:
+            return False
+
+        tampered_scan = bridge.sign_and_verify_rfid(
+            tag_id="RFID-TAG-0042",
+            package_id="pkg_katrina_med_01",
+            driver_id="drv_0001",
+            timestamp_epoch_s=1700000100,
+            location_h3=nola_h3,
+            tamper=True,
+            seed=42,
+        )
+        if tampered_scan.signature_valid:
+            return False
+
+        fresh_scan = bridge.sign_and_verify_rfid(
+            tag_id="RFID-TAG-0042",
+            package_id="pkg_katrina_med_02",
+            driver_id="drv_0001",
+            timestamp_epoch_s=1700000200,
+            location_h3=nola_h3,
+            tamper=False,
+            seed=43,
+        )
+        if not fresh_scan.signature_valid:
+            return False
+
         seen: set = set()
-        scan = "scan:tag-0042:nonce-1"
-        first_flagged = is_replayed_scan(seen, scan)
-        replay_flagged = is_replayed_scan(seen, scan)
-        fresh_flagged = is_replayed_scan(seen, "scan:tag-0042:nonce-2")
+        first_flagged = is_replayed_scan(seen, valid_scan.commitment)
+        replay_flagged = is_replayed_scan(seen, valid_scan.commitment)
+        fresh_flagged = is_replayed_scan(seen, fresh_scan.commitment)
         return (not first_flagged) and replay_flagged and (not fresh_flagged)
 
     def verify_cold_chain_defense(self) -> bool:
         """
-        Injects a thermal excursion into a generated telemetry series and checks that
-        the breach detector flags it.
+        Injects a thermal excursion into a generated telemetry series and verifies both:
+        1. Consecutive-breach detection flags the excursion.
+        2. Real Groth16 BN254 proofs via `zk_custody_cli` verify on an in-band window
+           and reject the excursion window.
         """
         rng = random.Random(7)
         readings = [round(rng.uniform(3.0, 7.0), 2) for _ in range(20)]
         for i in range(10, 13):  # three consecutive out-of-range readings
             readings[i] = round(rng.uniform(9.0, 16.0), 2)
-        return cold_chain_breach_detected(readings)
+
+        if not cold_chain_breach_detected(readings):
+            return False
+
+        bridge = ZkCustodyBridge()
+        in_band_proof = bridge.prove_and_verify_cold_chain(
+            readings[:8], min_celsius=2.0, max_celsius=8.0, seed=7
+        )
+        if not (
+            in_band_proof.in_band
+            and in_band_proof.proof_verified
+            and in_band_proof.proof_bytes_len > 0
+        ):
+            return False
+
+        excursion_proof = bridge.prove_and_verify_cold_chain(
+            readings[8:16], min_celsius=2.0, max_celsius=8.0, seed=7
+        )
+        return (
+            (not excursion_proof.in_band)
+            and (not excursion_proof.proof_verified)
+            and excursion_proof.proof_bytes_len == 0
+        )
 
 
 def cold_chain_breach_detected(

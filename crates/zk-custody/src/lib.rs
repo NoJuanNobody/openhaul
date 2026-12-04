@@ -1,4 +1,6 @@
 use ark_std::rand::{CryptoRng, RngCore};
+use ed25519_dalek::{Signature, Signer};
+pub use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -58,14 +60,69 @@ impl RfidScanEvent {
         format!("{:x}", result)
     }
 
-    /// Verifies tag signature (deterministic simulator / mock validator)
-    pub fn verify_signature(&self) -> bool {
-        // Reject empty or trivially tampered signatures
-        if self.signature_hex.is_empty() || self.signature_hex.len() < 8 {
-            return false;
+    /// Domain-separated canonical byte payload signed by the RFID reader's Ed25519 key.
+    /// Binds `tag_id`, `package_id`, `driver_id`, `timestamp_epoch_s`, and `location_h3`
+    /// using length-prefixed fields to prevent boundary-ambiguity collisions.
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        const DOMAIN: &[u8] = b"openhaul:rfid:v1";
+        let mut buf = Vec::with_capacity(
+            DOMAIN.len()
+                + 4 * 4
+                + 8
+                + self.tag_id.len()
+                + self.package_id.len()
+                + self.driver_id.len()
+                + self.location_h3.len(),
+        );
+        buf.extend_from_slice(DOMAIN);
+        for field in [
+            self.tag_id.as_bytes(),
+            self.package_id.as_bytes(),
+            self.driver_id.as_bytes(),
+        ] {
+            buf.extend_from_slice(&(field.len() as u32).to_le_bytes());
+            buf.extend_from_slice(field);
         }
-        // Valid signature simulation: ends with valid parity hex
-        !self.signature_hex.starts_with("REPLAY_ATTACK_INVALID")
+        buf.extend_from_slice(&self.timestamp_epoch_s.to_le_bytes());
+        let loc = self.location_h3.as_bytes();
+        buf.extend_from_slice(&(loc.len() as u32).to_le_bytes());
+        buf.extend_from_slice(loc);
+        buf
+    }
+
+    /// Signs this RFID scan event with the reader's Ed25519 signing key, populating
+    /// `reader_public_key` (hex-encoded 32-byte verifying key) and `signature_hex`
+    /// (hex-encoded 64-byte Ed25519 signature).
+    pub fn sign(&mut self, signing_key: &SigningKey) {
+        self.reader_public_key = hex::encode(signing_key.verifying_key().to_bytes());
+        let signature = signing_key.sign(&self.signing_bytes());
+        self.signature_hex = hex::encode(signature.to_bytes());
+    }
+
+    /// Verifies the Ed25519 signature (`signature_hex`) against `reader_public_key`
+    /// over `self.signing_bytes()` using strict verification.
+    pub fn verify_signature(&self) -> bool {
+        let Ok(pk_bytes) = hex::decode(&self.reader_public_key) else {
+            return false;
+        };
+        let Ok(pk_array): Result<[u8; 32], _> = pk_bytes.try_into() else {
+            return false;
+        };
+        let Ok(verifying_key) = VerifyingKey::from_bytes(&pk_array) else {
+            return false;
+        };
+
+        let Ok(sig_bytes) = hex::decode(&self.signature_hex) else {
+            return false;
+        };
+        let Ok(sig_array): Result<[u8; 64], _> = sig_bytes.try_into() else {
+            return false;
+        };
+        let signature = Signature::from_bytes(&sig_array);
+
+        verifying_key
+            .verify_strict(&self.signing_bytes(), &signature)
+            .is_ok()
     }
 }
 
@@ -237,6 +294,31 @@ mod tests {
         }
     }
 
+    fn test_reader_key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn signed_rfid_event(
+        tag_id: &str,
+        package_id: &str,
+        driver_id: &str,
+        timestamp_epoch_s: u64,
+        location_h3: &str,
+        signing_key: &SigningKey,
+    ) -> RfidScanEvent {
+        let mut event = RfidScanEvent {
+            tag_id: tag_id.to_string(),
+            package_id: package_id.to_string(),
+            driver_id: driver_id.to_string(),
+            timestamp_epoch_s,
+            reader_public_key: String::new(),
+            signature_hex: String::new(),
+            location_h3: location_h3.to_string(),
+        };
+        event.sign(signing_key);
+        event
+    }
+
     #[test]
     fn test_hnoa_state_machine_and_zk_proof() {
         let mut tracker = HnoaCustodyTracker::new("pkg_med_999", "drv_42", 2.0, 8.0);
@@ -246,16 +328,16 @@ mod tests {
         assert!(tracker.transition_to_en_route(100).is_ok());
         assert_eq!(tracker.current_state, HnoaState::EnRoute);
 
-        // Scan RFID
-        let rfid_event = RfidScanEvent {
-            tag_id: "RFID-TAG-7762".to_string(),
-            package_id: "pkg_med_999".to_string(),
-            driver_id: "drv_42".to_string(),
-            timestamp_epoch_s: 150,
-            reader_public_key: "04a1b2c3d4e5f6...".to_string(),
-            signature_hex: "3045022100beefcafedeadbeef".to_string(),
-            location_h3: "8844594245fffff".to_string(),
-        };
+        // Scan RFID with real Ed25519 signature
+        let reader_key = test_reader_key(1);
+        let rfid_event = signed_rfid_event(
+            "RFID-TAG-7762",
+            "pkg_med_999",
+            "drv_42",
+            150,
+            "8844594245fffff",
+            &reader_key,
+        );
 
         // Transition to IN_CUSTODY_RFID_VERIFIED
         let keys = test_keys();
@@ -286,15 +368,15 @@ mod tests {
         let mut tracker = HnoaCustodyTracker::new("pkg_med_888", "drv_42", 2.0, 8.0);
         tracker.transition_to_en_route(100).unwrap();
 
-        let rfid_event = RfidScanEvent {
-            tag_id: "RFID-TAG-001".to_string(),
-            package_id: "pkg_med_888".to_string(),
-            driver_id: "drv_42".to_string(),
-            timestamp_epoch_s: 110,
-            reader_public_key: "pubkey_reader".to_string(),
-            signature_hex: "aabbccddee112233".to_string(),
-            location_h3: "8844594245fffff".to_string(),
-        };
+        let reader_key = test_reader_key(2);
+        let rfid_event = signed_rfid_event(
+            "RFID-TAG-001",
+            "pkg_med_888",
+            "drv_42",
+            110,
+            "8844594245fffff",
+            &reader_key,
+        );
         tracker
             .transition_to_in_custody(
                 &rfid_event,
@@ -323,24 +405,111 @@ mod tests {
         let mut tracker = HnoaCustodyTracker::new("pkg_sec_01", "drv_evil", 0.0, 20.0);
         tracker.transition_to_en_route(100).unwrap();
 
-        let malicious_rfid = RfidScanEvent {
+        // 1. Forged/non-Ed25519 signature string is rejected
+        let forged_rfid = RfidScanEvent {
             tag_id: "RFID-STOLEN".to_string(),
             package_id: "pkg_sec_01".to_string(),
             driver_id: "drv_evil".to_string(),
             timestamp_epoch_s: 110,
-            reader_public_key: "pubkey".to_string(),
+            reader_public_key: hex::encode(test_reader_key(3).verifying_key().to_bytes()),
             signature_hex: "REPLAY_ATTACK_INVALID_FORGED".to_string(),
             location_h3: "8844594245fffff".to_string(),
         };
 
+        let keys = test_keys();
         let res = tracker.transition_to_in_custody(
-            &malicious_rfid,
+            &forged_rfid,
             110,
-            &test_keys(),
+            &keys,
             &in_band_witness(100),
             &mut test_rng(),
         );
         assert!(res.is_err());
         assert_eq!(tracker.current_state, HnoaState::EnRoute);
+
+        // 2. Valid signature captured for another handover replayed onto a different driver/package
+        let legitimate_key = test_reader_key(4);
+        let mut replayed_rfid = signed_rfid_event(
+            "RFID-TAG-LEGIT",
+            "pkg_legit_99",
+            "drv_legit",
+            105,
+            "8844594245fffff",
+            &legitimate_key,
+        );
+        assert!(replayed_rfid.verify_signature());
+
+        replayed_rfid.package_id = "pkg_sec_01".to_string();
+        replayed_rfid.driver_id = "drv_evil".to_string();
+        assert!(!replayed_rfid.verify_signature());
+
+        let replay_res = tracker.transition_to_in_custody(
+            &replayed_rfid,
+            110,
+            &keys,
+            &in_band_witness(100),
+            &mut test_rng(),
+        );
+        assert!(replay_res.is_err());
+        assert_eq!(tracker.current_state, HnoaState::EnRoute);
+    }
+
+    #[test]
+    fn test_ed25519_signature_verification_edge_cases() {
+        let key_a = test_reader_key(10);
+        let key_b = test_reader_key(11);
+
+        let valid = signed_rfid_event(
+            "RFID-TAG-555",
+            "pkg_555",
+            "drv_555",
+            1_700_000_000,
+            "8844594245fffff",
+            &key_a,
+        );
+        assert!(valid.verify_signature());
+
+        // Tampered signature byte (flip lowest bit of first byte)
+        let mut tampered_sig = valid.clone();
+        let mut sig_bytes = hex::decode(&tampered_sig.signature_hex).unwrap();
+        sig_bytes[0] ^= 0x01;
+        tampered_sig.signature_hex = hex::encode(sig_bytes);
+        assert!(!tampered_sig.verify_signature());
+
+        // Truncated / malformed signature
+        let mut short_sig = valid.clone();
+        short_sig.signature_hex = "deadbeef".to_string();
+        assert!(!short_sig.verify_signature());
+
+        // Wrong public key (valid 32-byte Ed25519 key, different from signer)
+        let mut wrong_pk = valid.clone();
+        wrong_pk.reader_public_key = hex::encode(key_b.verifying_key().to_bytes());
+        assert!(!wrong_pk.verify_signature());
+
+        // Malformed public key
+        let mut bad_pk = valid.clone();
+        bad_pk.reader_public_key = "not-valid-hex".to_string();
+        assert!(!bad_pk.verify_signature());
+
+        // Every bound payload field must invalidate the signature if altered
+        let mut tampered_tag = valid.clone();
+        tampered_tag.tag_id.push('X');
+        assert!(!tampered_tag.verify_signature());
+
+        let mut tampered_pkg = valid.clone();
+        tampered_pkg.package_id.push('X');
+        assert!(!tampered_pkg.verify_signature());
+
+        let mut tampered_drv = valid.clone();
+        tampered_drv.driver_id.push('X');
+        assert!(!tampered_drv.verify_signature());
+
+        let mut tampered_ts = valid.clone();
+        tampered_ts.timestamp_epoch_s += 1;
+        assert!(!tampered_ts.verify_signature());
+
+        let mut tampered_h3 = valid.clone();
+        tampered_h3.location_h3 = "8844594247fffff".to_string();
+        assert!(!tampered_h3.verify_signature());
     }
 }
