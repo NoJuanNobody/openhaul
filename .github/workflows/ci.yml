@@ -24,7 +24,9 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy Linter
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Run Core STMP & ZK Tests
+      - name: Build matching binaries
+        run: cargo build --bin stmp_match --bin chauffeur_engine
+      - name: Run Core STMP, ZK, and Chauffeur Tests
         run: cargo test --workspace --verbose
 
   python-graph-and-chaos:
@@ -41,7 +43,11 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest openpyxl numpy
+          pip install pytest openpyxl numpy fastapi uvicorn httpx
+      - name: Build STMP and chauffeur engines
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compile matching binaries
+        run: cargo build --bin stmp_match --bin chauffeur_engine
       - name: Run Unit Tests
         run: pytest python/tests -v
       - name: Run Katrina Disaster Surge Chaos Simulation

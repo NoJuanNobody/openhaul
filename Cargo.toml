@@ -2,5 +2,6 @@
 members = [
     "crates/stmp-core",
     "crates/zk-custody",
+    "crates/chauffeur-core",
 ]
 resolver = "2"
