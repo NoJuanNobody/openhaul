@@ -49,7 +49,7 @@ jobs:
       - name: Compile matching binaries
         run: cargo build --bin stmp_match --bin chauffeur_engine
       - name: Run Unit Tests
-        run: pytest python/tests -v
+        run: python -m pytest python/tests -v
       - name: Run Katrina Disaster Surge Chaos Simulation
         run: python3 -m python.chaos_sim.runner --scenario katrina --fleet-dropout 0.40 --verify-invariants
 
