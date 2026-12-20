@@ -48,6 +48,17 @@ impl H3Cell {
         h3o::CellIndex::try_from(raw).ok()
     }
 
+    /// Builds the H3 cell that contains `coord` at `resolution` using h3o.
+    ///
+    /// Returns `None` when the coordinate is not a valid latitude/longitude pair
+    /// or `resolution` is outside the H3 range 0–15.
+    pub fn from_coordinate(coord: &Coordinate, resolution: u8) -> Option<Self> {
+        let res = h3o::Resolution::try_from(resolution).ok()?;
+        let ll = h3o::LatLng::new(coord.lat, coord.lng).ok()?;
+        let cell = ll.to_cell(res);
+        Some(Self::new(format!("{:x}", u64::from(cell)), resolution))
+    }
+
     /// Grid (k-ring) distance in cells between two H3 indices, computed with h3o.
     ///
     /// Returns `u32::MAX` when either index fails to parse, when the two cells
@@ -312,6 +323,23 @@ mod tests {
         assert_eq!(back.matches[0].request_id, "req_fema");
         // Deadhead is zero (driver starts at pickup), so welfare is payout * 6.0 + delivery * 0.2.
         assert!(back.matches[0].welfare_score > 600.0);
+    }
+
+    #[test]
+    fn h3_from_coordinate_new_orleans_is_resolution_8() {
+        let coord = Coordinate::new(29.9511, -90.0715);
+        let cell = H3Cell::from_coordinate(&coord, 8).expect("valid NOLA coordinate");
+        assert_eq!(cell.resolution, 8);
+        assert_eq!(cell.index_hex.len(), 15);
+        assert_eq!(cell.grid_distance(&cell), 0);
+        let again = H3Cell::from_coordinate(&coord, 8).unwrap();
+        assert_eq!(cell, again);
+    }
+
+    #[test]
+    fn h3_from_coordinate_rejects_invalid_resolution() {
+        let coord = Coordinate::new(29.9511, -90.0715);
+        assert!(H3Cell::from_coordinate(&coord, 16).is_none());
     }
 
     #[test]

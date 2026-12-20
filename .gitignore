@@ -9,3 +9,7 @@ media/frames/
 .terraform/
 .archify/
 .claude/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+

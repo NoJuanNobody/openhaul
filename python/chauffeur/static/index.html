@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenHaul Private Chauffeur</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%2310141b'/><text x='16' y='22' text-anchor='middle' font-size='14' fill='%23c6a46a'>OH</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">OH</span>
+      <div>
+        <strong>OpenHaul Chauffeur</strong>
+        <small>Leased fleet · New Orleans</small>
+      </div>
+    </div>
+    <nav>
+      <button class="nav-btn active" data-view="book">Rider booking</button>
+      <button class="nav-btn" data-view="dispatch">Dispatch console</button>
+      <button class="nav-btn" data-view="fleet">Fleet registry</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="view-book" class="view active">
+      <div class="hero">
+        <p class="eyebrow">Private chauffeur · leased commercial fleet</p>
+        <h1>Reserve a car and chauffeur with a live, itemized quote.</h1>
+        <p class="lede">Pickup, vehicle class, airport tracking, and VIP notes feed the same matching and lease-mileage engine used by dispatch.</p>
+      </div>
+      <div class="grid-2">
+        <form id="booking-form" class="panel">
+          <h2>Trip request</h2>
+          <label>Rider name <input name="rider_name" required value="Camille Rousseau" /></label>
+          <label>Mobile <input name="rider_phone" required value="504-555-2608" /></label>
+          <div class="row">
+            <label>Pickup
+              <select name="pickup_id" id="pickup-id"></select>
+            </label>
+            <label>Dropoff
+              <select name="dropoff_id" id="dropoff-id"></select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Vehicle class
+              <select name="vehicle_class">
+                <option value="EXECUTIVE_SEDAN">Executive Sedan</option>
+                <option value="LUXURY_SUV">Luxury SUV</option>
+                <option value="SPRINTER_VIP_VAN">Sprinter / VIP Van</option>
+              </select>
+            </label>
+            <label>Priority
+              <select name="priority">
+                <option value="STANDARD">Standard</option>
+                <option value="EXECUTIVE">Executive</option>
+                <option value="AIRPORT_FLIGHT_TRACKED">Airport / flight-tracked</option>
+                <option value="VIP_SECURITY">VIP / security</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Passengers <input name="passenger_count" type="number" min="1" max="12" value="2" /></label>
+            <label>Timing
+              <select name="schedule_type" id="schedule-type">
+                <option value="ON_DEMAND">On demand</option>
+                <option value="SCHEDULED">Scheduled</option>
+              </select>
+            </label>
+          </div>
+          <label id="schedule-wrap" class="hidden">Pickup time
+            <input name="scheduled_local" id="scheduled-local" type="datetime-local" />
+          </label>
+          <label>Flight number <input name="flight_number" placeholder="DL 1482" /></label>
+          <label>VIP / arrival notes <textarea name="vip_notes" rows="3" placeholder="Meet and greet, garment bags, close protection"></textarea></label>
+          <button type="submit" class="primary">Confirm reservation</button>
+          <p id="booking-status" class="status"></p>
+        </form>
+
+        <div class="stack">
+          <section class="panel" id="quote-panel">
+            <h2>Live quote</h2>
+            <p class="muted">Pricing updates from the Rust economics engine as the form changes.</p>
+            <dl id="quote-breakdown" class="quote"></dl>
+          </section>
+          <section class="panel">
+            <h2>Track a ride</h2>
+            <form id="track-form" class="inline">
+              <input id="track-id" placeholder="ride_…" />
+              <button type="submit">Track</button>
+            </form>
+            <div id="track-result" class="track"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-dispatch" class="view">
+      <div class="toolbar">
+        <div>
+          <p class="eyebrow">Operations</p>
+          <h1>Dispatch and leased-fleet control</h1>
+        </div>
+        <div class="actions">
+          <button id="btn-match" class="primary">Match open requests</button>
+          <button id="btn-tick">Advance live telemetry</button>
+          <button id="btn-refresh-ops">Refresh</button>
+        </div>
+      </div>
+      <div id="kpi-row" class="kpis"></div>
+      <div class="grid-2">
+        <section class="panel">
+          <h2>Fleet and ride map</h2>
+          <canvas id="ops-map" width="720" height="460"></canvas>
+          <p class="muted">Gold markers are leased vehicles. Ivory pins are pickups. Destination pins stay coarse until VIP terminal approach.</p>
+        </section>
+        <section class="panel">
+          <h2>Mileage-cap alerts</h2>
+          <div id="alert-list"></div>
+          <h2>Trip unit economics</h2>
+          <div id="econ-table"></div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>Ride board</h2>
+        <div id="ride-board"></div>
+      </section>
+    </section>
+
+    <section id="view-fleet" class="view">
+      <div class="toolbar">
+        <div>
+          <p class="eyebrow">Commercial leases</p>
+          <h1>Leased fleet registry</h1>
+        </div>
+        <button id="btn-new-vehicle" class="primary">Add leased vehicle</button>
+      </div>
+      <div class="grid-2">
+        <section class="panel">
+          <h2>Vehicles on lease</h2>
+          <div id="fleet-table"></div>
+        </section>
+        <form id="vehicle-form" class="panel">
+          <h2 id="vehicle-form-title">Add leased vehicle</h2>
+          <input type="hidden" name="id" />
+          <input type="hidden" name="inspection_expires_epoch_s" />
+          <input type="hidden" name="overage_per_mile_usd" value="0.45" />
+          <input type="hidden" name="maintenance_status" value="CURRENT" />
+          <div class="row">
+            <label>Make <input name="make" required /></label>
+            <label>Model <input name="model" required /></label>
+          </div>
+          <div class="row">
+            <label>Year <input name="year" type="number" required value="2024" /></label>
+            <label>Plate <input name="plate" required /></label>
+          </div>
+          <label>VIN <input name="vin" required /></label>
+          <div class="row">
+            <label>Class
+              <select name="vehicle_class">
+                <option value="EXECUTIVE_SEDAN">Executive Sedan</option>
+                <option value="LUXURY_SUV">Luxury SUV</option>
+                <option value="SPRINTER_VIP_VAN">Sprinter / VIP Van</option>
+              </select>
+            </label>
+            <label>Color <input name="color" value="Black" /></label>
+          </div>
+          <label>Lease provider <input name="lease_provider" required value="Meridian Fleet Lease" /></label>
+          <div class="row">
+            <label>Monthly lease USD <input name="monthly_lease_usd" type="number" step="any" required value="2400" /></label>
+            <label>Monthly mileage cap <input name="monthly_mileage_cap" type="number" step="any" required value="2000" /></label>
+          </div>
+          <div class="row">
+            <label>Miles used this month <input name="miles_used_this_month" type="number" step="any" value="0" /></label>
+            <label>Odometer <input name="odometer_miles" type="number" step="any" value="0" /></label>
+          </div>
+          <div class="row">
+            <label>Availability
+              <select name="availability">
+                <option>AVAILABLE</option>
+                <option>ON_TRIP</option>
+                <option>MAINTENANCE</option>
+                <option>OUT_OF_SERVICE</option>
+                <option>INSPECTION_HOLD</option>
+              </select>
+            </label>
+            <label>Assigned chauffeur
+              <select name="assigned_chauffeur_id" id="chauffeur-select"></select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Commercial auto
+              <select name="commercial_auto_status">
+                <option>ACTIVE</option>
+                <option>PENDING</option>
+                <option>LAPSED</option>
+                <option>EXPIRED</option>
+              </select>
+            </label>
+            <label>HNOA coverage
+              <select name="hnoa_coverage_status">
+                <option>ACTIVE</option>
+                <option>PENDING</option>
+                <option>LAPSED</option>
+                <option>EXPIRED</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>Lease start <input name="lease_start" type="date" value="2026-01-01" /></label>
+            <label>Lease end <input name="lease_end" type="date" value="2028-12-31" /></label>
+          </div>
+          <div class="row">
+            <label>Latitude <input name="current_lat" type="number" step="any" value="29.9511" /></label>
+            <label>Longitude <input name="current_lng" type="number" step="any" value="-90.0715" /></label>
+          </div>
+          <label>Notes <textarea name="notes" rows="2"></textarea></label>
+          <button type="submit" class="primary">Save vehicle</button>
+          <p id="fleet-status" class="status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
